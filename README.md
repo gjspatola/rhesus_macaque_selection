@@ -3,7 +3,7 @@
 ## Authors: Gabriella J. Spatola, Vivak Soni, Cyril J. Versoza, Erangi J. Heenkenda, Susanne P. Pfeifer, Jeffrey D. Jensen
 
 
-DFE: These scripts were used to run simulations of exons in SLiM under the demographic history of Chinese and Indian rhesus macaques.
+DFE...slim: These scripts were used to run simulations of exons in SLiM under the demographic history of Chinese and Indian rhesus macaques.
 
 empirical_exon_stats_rhesus.py: This script was used to calculate summary statistics from a vcf file using an interval file with exon coordinates in python.
 
