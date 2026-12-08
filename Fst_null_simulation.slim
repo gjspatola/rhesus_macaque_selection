@@ -1,0 +1,222 @@
+///
+
+initialize() {
+	initializeTreeSeq();
+	defineGlobal("start", clock());
+	defineConstant("scale", 1);
+	defineConstant("Nancestral", asInteger(64722.5/scale));
+	defineConstant("N", Nancestral);
+	defineConstant("N1", asInteger(76024.5/scale));
+	defineConstant("N1current", asInteger(219782.5/scale));
+	defineConstant("N2", asInteger(270071.5/scale));
+	defineConstant("N2current", asInteger(14091/scale));
+	defineConstant("burnin", asInteger(10 * Nancestral));
+	// lower divergence time for M.fasc.
+	defineConstant("divergence_time", asInteger(((2562654 / 11)/scale) + burnin));
+	defineConstant("simEnd", asInteger(divergence_time + (139371/scale))); //Burnin + divergence phase + oldest event time
+	defineConstant("t_N1", asInteger(simEnd - (139371/scale))); //This is the split from anc, occurring 139371 gens ago
+	defineConstant("t_N1current", asInteger(simEnd - (71781/scale))); //This is the bottleneck resulting in current Ne for p1, occurring 71781 gens ago
+	defineConstant("t_N2current", asInteger(simEnd - (8814/scale))); //This is the bottleneck resulting in current Ne for p2, occurring 8814 gens ago
+	
+	defineConstant("t_burnin", asInteger(simEnd - burnin)); // burn in phase
+		
+	defineConstant("exonLength", 3036);
+
+	////////////////////////////////////////////////////////////
+
+	// MUTATION / RECOMBINATION MAPS
+
+	////////////////////////////////////////////////////////////
+
+	if (!exists("mutMapFile"))
+
+		stop("ERROR: mutMapFile not provided");
+
+	if (!exists("recMapFile"))
+
+		stop("ERROR: recMapFile not provided");
+
+	mutLines = readFile(mutMapFile);
+
+	recLines = readFile(recMapFile);
+
+	mutLines = mutLines[mutLines != ""];
+
+	recLines = recLines[recLines != ""];
+
+	mutRatesAll = asFloat(mutLines);
+
+	recRatesAll = asFloat(recLines);
+
+	if (size(mutRatesAll) < 1)
+
+		stop("Mutation map must contain at least 1 value");
+
+	if (size(recRatesAll) < 1)
+
+		stop("Recombination map must contain at least 1 value");
+
+	////////////////////////////////////////////////////////////
+
+	// CREATE 1 KB WINDOWS ACROSS THE EXON
+
+	////////////////////////////////////////////////////////////
+
+	nWindows = asInteger(ceil(exonLength / 1000.0));
+
+	rateStarts = seq(0, (nWindows - 1) * 1000, 1000);
+
+	rateEnds = pmin(rateStarts + 999, exonLength - 1);
+
+	////////////////////////////////////////////////////////////
+
+	// DRAW ONE MUTATION AND ONE RECOMBINATION RATE
+
+	// FOR EACH WINDOW
+
+	////////////////////////////////////////////////////////////
+
+	if (size(mutRatesAll) < nWindows)
+
+		stop("Not enough mutation-rate values for the number of exon windows");
+
+	if (size(recRatesAll) < nWindows)
+
+		stop("Not enough recombination-rate values for the number of exon windows");
+
+	// Draw without replacement
+
+	mutDraws = sample(mutRatesAll, nWindows, replace=F);
+
+	recDraws = sample(recRatesAll, nWindows, replace=F);
+
+	// Apply scaling
+
+	mutDraws = mutDraws * scale;
+
+	recDraws = recDraws * scale;
+
+	////////////////////////////////////////////////////////////
+
+	// APPLY RATES TO EACH EXON WINDOW
+
+	////////////////////////////////////////////////////////////
+
+	initializeMutationRate(
+
+		mutDraws,
+
+		rateEnds
+
+	);
+
+	initializeRecombinationRate(
+
+		recDraws,
+
+		rateEnds
+
+	);
+
+	////////////////////////////////////////////////////////////
+	// DFE PARAMETERS - change these to test different dfe proportions
+	////////////////////////////////////////////////////////////
+	
+	defineConstant("d_f0", 0.5);
+	defineConstant("d_f1", 0.2);
+	defineConstant("d_f2", 0.3);
+	defineConstant("d_f3", 0);
+	
+	////////////////////////////////////////////////////////////
+	// FOLDER PARAMETERS - change these to control where output goes
+	////////////////////////////////////////////////////////////
+	
+	defineConstant("d_folder", "/path/to/folder");
+
+	defineConstant("d_simID", "FST");
+	if (!exists("d_repID"))
+   	defineConstant("d_repID", 5000);
+   	
+	////////////////////////////////////////////////////////////
+	
+	// mutation types:
+	//2Nes = [0, -1, -10, -100, -10000], s = [0.0, -0.0001, -0.001, -0.01, -1]\
+	initializeMutationType("m1", 0.5, "s", "return runif(1, -1/(N*2), -0/(N*2));"); //nearly neutral (0<2Nes<1)
+	initializeMutationType("m2", 0.5, "s", "return runif(1, -10/(N*2), -1/(N*2));"); //weakly deleterious (1<2Nes<10)
+	initializeMutationType("m3", 0.5, "s", "return runif(1, -100/(N*2), -10/(N*2));"); //moderately deleterious (10<2Nes<100)
+	initializeMutationType("m4", 0.5, "s", "return runif(1, -1000/(N*2), -100/(N*2));"); //strongly deleterious (100<2Nes<1000)
+	
+	// Genomic elements:
+	initializeGenomicElementType("g1", c(m1, m2, m3, m4), c(d_f0, d_f1, d_f2, d_f3)); //exon
+	initializeGenomicElement(g1, 0, exonLength-1);
+}
+
+///
+/// **Demography:**
+
+1 early() /* create p1 */ {
+	sim.addSubpop("p1", Nancestral);
+	
+	// create p2 at split time, not immediately
+	community.rescheduleScriptBlock(s5, start=t_burnin, end=t_burnin);
+   community.rescheduleScriptBlock(s0, start=t_N1, end=t_N1);
+	community.rescheduleScriptBlock(s1, start=t_N1, end=t_N1);
+	community.rescheduleScriptBlock(s2, start=t_N1current, end=t_N1current);
+	community.rescheduleScriptBlock(s3, start=t_N2current, end=t_N2current);
+	
+	community.rescheduleScriptBlock(s6, start=simEnd, end=simEnd);
+}
+
+s5 late() {
+    catn("burn in occurred at: generation " + sim.cycle);
+    print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+}
+
+s0 late() {
+    sim.addSubpopSplit("p2", N2, p1);   // or whatever split size you want
+	p2.setSubpopulationSize(N2);
+    catn("p2 split occurred at: generation " + sim.cycle);
+    print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+}
+
+s1 late() /* end divergence time */ {
+    print("p1 split occurred at: generation " + sim.cycle);;
+	 print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+	p1.setSubpopulationSize(N1);
+	
+    // initialize migration after split
+    p1.setMigrationRates(p2, 6.63e-6);
+    p2.setMigrationRates(p1, 1.46e-5);
+}
+
+s2 late() /* 2nd size change */ {
+    print("p1 final size change occured at: generation " + sim.cycle);
+	 print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+	p1.setSubpopulationSize(N1current);
+}
+
+s3 late() /* 3rd size change */ {
+    print("p2 final size change occured at: generation " + sim.cycle);
+	 print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+    p2.setSubpopulationSize(N2current);
+}
+
+/***/
+/** **Final output:** */
+
+s6 late() {
+sim.outputFull();
+inds1 = p1.sampleIndividuals(10);
+inds2 = p2.sampleIndividuals(10);
+all_inds = c(inds1, inds2);
+all_inds.outputIndividualsToVCF(filePath=d_folder + "/" + d_simID + "_rep" + d_repID + ".bothpop.vcf");
+}
+
+
+	//sim.treeSeqOutput(d_folder + "/" + d_simID + "_rep" + d_repID + ".trees");
+    //p1.outputMSSample(100, F, "*", d_folder + "/" + d_simID + "_rep" + d_repID + ".ms", F);

@@ -1,0 +1,321 @@
+///	
+initialize() {
+	defineGlobal("start", clock());
+	defineConstant("scale", 10);
+	defineConstant("Nancestral", asInteger(64722.5/scale));
+	defineConstant("N", Nancestral);
+	defineConstant("N1", asInteger(76024.5/scale));
+	defineConstant("N1current", asInteger(219782.5/scale));
+	defineConstant("N2", asInteger(270071.5/scale));
+	defineConstant("N2current", asInteger(14091/scale));
+	defineConstant("burnin", asInteger(10 * Nancestral));
+	// lower divergence time for M.fasc.
+	defineConstant("divergence_time", asInteger(((2562654 / 11)/scale) + burnin));
+	defineConstant("simEnd", asInteger(divergence_time + (139371/scale))); //Burnin + divergence phase + oldest event time
+	defineConstant("t_N1", asInteger(simEnd - (139371/scale))); //This is the split from anc, occurring 139371 gens ago
+	defineConstant("t_N1current", asInteger(simEnd - (71781/scale))); //This is the bottleneck resulting in current Ne for p1, occurring 71781 gens ago
+	defineConstant("t_N2current", asInteger(simEnd - (8814/scale))); //This is the bottleneck resulting in current Ne for p2, occurring 8814 gens ago
+	
+	defineConstant("t_burnin", asInteger(simEnd - burnin)); // burn in phase
+		
+	//Chromosome with 13 genes, each comprised of 30 284bp exons, 29 958bp introns, and separated by a 45777bp intergenic region
+	//Total chromosome length: 1021250
+	defineConstant("exonLength", 284);
+	defineConstant("exonsPerGene", 30); 
+	defineConstant("intronsPerGene", 29); 
+	defineConstant("intronLength", 958);
+	defineConstant("geneLength", (exonLength * exonsPerGene) + (intronLength * intronsPerGene));
+	defineConstant("intergenicLength", 45777);
+	defineConstant("totalGenes", 13);
+	
+	////////////////////////////////////////////////////////////
+	// MUTATION / RECOMBINATION MAPS
+	////////////////////////////////////////////////////////////
+
+	if (!exists("mutMapFile"))
+		stop("ERROR: mutMapFile not provided");
+
+	if (!exists("recMapFile"))
+		stop("ERROR: recMapFile not provided");
+
+	mutLines = readFile(mutMapFile);
+	recLines = readFile(recMapFile);
+
+	mutLines = mutLines[mutLines != ""];
+	recLines = recLines[recLines != ""];
+
+	mutRatesAll = asFloat(mutLines);
+	recRatesAll = asFloat(recLines);
+
+	////////////////////////////////////////////////////////////
+	// CHROMOSOME LENGTH
+	////////////////////////////////////////////////////////////
+
+	defineConstant("chromLength", 1021250);
+
+	////////////////////////////////////////////////////////////
+	// NUMBER OF 1000-BP WINDOWS
+	////////////////////////////////////////////////////////////
+
+	nWindows = asInteger(ceil(chromLength / 1000));
+
+	if (size(mutRatesAll) < nWindows)
+		stop("ERROR: mutation map does not contain enough rates");
+
+	if (size(recRatesAll) < nWindows)
+		stop("ERROR: recombination map does not contain enough rates");
+
+	////////////////////////////////////////////////////////////
+	// BUILD RATE MAPS
+	////////////////////////////////////////////////////////////
+
+	mutRates = mutRatesAll[0:(nWindows - 1)] * scale;
+	recRates = recRatesAll[0:(nWindows - 1)] * scale;
+
+	// End position of each complete 1000-bp window
+	rateEnds = seq(999, 1020999, 1000);
+
+	// Final partial window
+	rateEnds = c(rateEnds, chromLength - 1);
+
+	catn("Chromosome length: " + chromLength);
+	catn("Number of rate windows: " + nWindows);
+	catn("Number of mutation rates: " + size(mutRates));
+	catn("Number of rate endpoints: " + size(rateEnds));
+	catn("Last rate endpoint: " + rateEnds[nWindows - 1]);
+	
+	////////////////////////////////////////////////////////////
+	// INITIALIZE RATES
+	////////////////////////////////////////////////////////////
+
+	initializeMutationRate(
+		mutRates,
+		rateEnds
+	);
+
+	initializeRecombinationRate(
+		recRates,
+		rateEnds
+	);
+	
+	////////////////////////////////////////////////////////////
+	// DFE PARAMETERS - change these to test different dfe proportions
+	////////////////////////////////////////////////////////////
+	
+	defineConstant("d_f0", 0.5);
+	defineConstant("d_f1", 0.2);
+	defineConstant("d_f2", 0.3);
+	defineConstant("d_f3", 0);
+	
+	////////////////////////////////////////////////////////////
+	// FOLDER PARAMETERS - change these to control where output goes
+	////////////////////////////////////////////////////////////
+	
+	defineConstant("d_folder", "/path/to/folder");
+
+	if (!exists("d_introMut"))
+		stop("ERROR: supply d_introMut");
+		
+	defineConstant("t_introMut", asInteger(simEnd - (d_introMut/scale))); //This is the time the beneficial mutation will be introduced
+	
+	if (!exists("d_Nes"))
+		stop("ERROR: supply d_Nes");
+
+	defineConstant("d_simID", "power_analysis");
+	if (!exists("d_repID"))
+   	defineConstant("d_repID", 5000);
+   	
+	////////////////////////////////////////////////////////////
+	
+	// mutation types:
+	//2Nes = [0, -1, -10, -100, -10000], s = [0.0, -0.0001, -0.001, -0.01, -1]\
+	initializeMutationType("m1", 0.5, "s", "return runif(1, -1/(N*2), -0/(N*2));"); //nearly neutral (0<2Nes<1)
+	initializeMutationType("m2", 0.5, "s", "return runif(1, -10/(N*2), -1/(N*2));"); //weakly deleterious (1<2Nes<10)
+	initializeMutationType("m3", 0.5, "s", "return runif(1, -100/(N*2), -10/(N*2));"); //moderately deleterious (10<2Nes<100)
+	initializeMutationType("m4", 0.5, "s", "return runif(1, -1000/(N*2), -100/(N*2));"); //strongly deleterious (100<2Nes<1000)
+	
+	// Genomic elements:
+	initializeGenomicElementType("g1", m1, 1.0); //intergenic
+	initializeGenomicElementType("g2", m1, 1.0); //intron
+	initializeGenomicElementType("g3", c(m1, m2, m3, m4), c(d_f0, d_f1, d_f2, d_f3)); //exon
+	initializeGenomicElementType("g4", m1, 1.0); //exon synonymous
+	initializeMutationType("m0", 1, "f", d_Nes/(N*2));
+	
+	//Initialise genomic element
+	//Chromosome with {totalGenes} no. ofgenes, each comprised of {exonsPerGene} {exonLength}bp exons;
+	//{intronsPerGene} {intronLength}bp introns, and separated by a {intergenicLength}bp intergenic region
+	//Loop through number of genes
+	for (gene in 1:totalGenes)
+	{
+		//Set gene start
+		geneStart = (gene-1) * (geneLength+intergenicLength);
+		
+		catn("==================================================");
+		catn("GENE " + gene);
+		catn("Gene start: " + geneStart);
+		
+		//Loop through elements within gene (ie number of exons)
+		for (element in 1:exonsPerGene)
+		{
+			//Set exonStart and end coordinates
+			exonStart = geneStart + (exonLength * (element-1)) + (intronLength * (element-1));
+			exonEnd = exonStart+(exonLength-1);
+			
+			// Print exon coordinates
+			catn("Exon " + element + ": " + exonStart + " - " + exonEnd);
+			
+			for (i in seq(exonStart, exonEnd-2, 3))
+			{
+				//initializeGenomicElement(g3, i, i+1);
+				//initializeGenomicElement(g4, i+2, i+2);
+				initializeGenomicElement(g3, i, i+2);
+			}
+			initializeGenomicElement(g3, exonEnd-1, exonEnd);
+			
+			//Each gene contains one less intron than exons
+			if (element < exonsPerGene)
+			{
+				//Set intron coordinates
+				intronStart = exonStart + exonLength;
+				intronEnd = intronStart+(intronLength-1);
+				
+				// Print intron coordinates
+				catn("Intron " + element + ": " + intronStart + " - " + intronEnd);
+				
+				initializeGenomicElement(g2, intronStart, intronEnd);
+			}
+		}
+		
+		//Set intergenic region between genes
+		if (gene < totalGenes)
+		{
+			intergenicStart = exonEnd + 1;
+			intergenicEnd = intergenicStart + (intergenicLength-1);
+			
+			// Print intergenic coordinates
+			catn("Intergenic region after gene " + gene + ": " + intergenicStart + " - " + intergenicEnd);
+				
+			initializeGenomicElement(g1, intergenicStart, intergenicEnd);
+		}
+	}
+	
+	catn("==================================================");
+	catn("Chromosome length: " + chromLength);
+	catn("Final coordinate: " + (chromLength - 1));
+}
+
+///
+/// **Demography:**
+
+1 early() /* create p1 */ {
+	sim.addSubpop("p1", Nancestral);
+	
+	// create p2 at split time, not immediately
+	community.rescheduleScriptBlock(s5, start=t_burnin, end=t_burnin);
+   community.rescheduleScriptBlock(s0, start=t_N1, end=t_N1);
+	community.rescheduleScriptBlock(s1, start=t_N1, end=t_N1);
+	community.rescheduleScriptBlock(s2, start=t_N1current, end=t_N1current);
+	community.rescheduleScriptBlock(s3, start=t_N2current, end=t_N2current);
+	
+	community.rescheduleScriptBlock(s6, start=simEnd, end=simEnd);
+	
+	community.rescheduleScriptBlock(s7, start=t_introMut, end=t_introMut);
+	community.rescheduleScriptBlock(s8, start=t_introMut, end=simEnd);
+
+}
+
+s7 late() {
+	// save the state of the simulation
+	sim.outputFull(d_folder + "/slim_fullout_rep" + d_repID + "." + d_Nes + "." + d_introMut + ".chinese.txt");
+	
+	// introduce the sweep mutation
+	target = sample(p1.haplosomes, 1);
+	// 427924 is the center coordinate of the 15th exon in the 6th gene
+	target.addNewDrawnMutation(m0, 427924);
+}
+
+s8 late(){
+	mut = sim.mutationsOfType(m0);
+	if (size(mut) == 1)
+	{
+		if (sim.mutationFrequencies(p1, mut) > 0.1)
+		{
+			cat(d_repID + ": ESTABLISHED\n");
+			community.deregisterScriptBlock(self);
+		}
+	}
+	else
+	{
+		cat(d_repID + ": LOST - RESTARTING\n");
+		
+		// go back to tick 1000
+		sim.readFromPopulationFile(d_folder + "/slim_fullout_rep" + d_repID + "." + d_Nes + "." + d_introMut + ".chinese.txt");
+		
+		// start a newly seeded run
+		setSeed(rdunif(1, 0, asInteger(2^62) - 1));
+		
+		// re-introduce the sweep mutation
+		target = sample(p1.haplosomes, 1);
+		target.addNewDrawnMutation(m0, 427924);
+	}
+}
+
+t_introMut:simEnd late() {
+    mut = sim.mutationsOfType(m0);
+
+    if (size(mut) == 1) {
+        freq = sim.mutationFrequencies(p1, mut);
+        catn("Tick " + sim.cycle + ": m0 frequency = " + freq);
+    }
+}
+
+s5 late() {
+    catn("burn in occurred at: generation " + sim.cycle);
+    print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+}
+
+s0 late() {
+    sim.addSubpopSplit("p2", N2, p1);   // or whatever split size you want
+	p2.setSubpopulationSize(N2);
+    catn("p2 split occurred at: generation " + sim.cycle);
+    print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+}
+
+s1 late() /* end divergence time */ {
+    print("p1 split occurred at: generation " + sim.cycle);;
+	 print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+	p1.setSubpopulationSize(N1);
+	
+    // initialize migration after split
+    p1.setMigrationRates(p2, 6.63e-6);
+    p2.setMigrationRates(p1, 1.46e-5);
+}
+
+s2 late() /* 2nd size change */ {
+    print("p1 final size change occured at: generation " + sim.cycle);
+	 print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+	p1.setSubpopulationSize(N1current);
+}
+
+s3 late() /* 3rd size change */ {
+    print("p2 final size change occured at: generation " + sim.cycle);
+	 print("Runtime: " + (clock()-start));
+	 print('--------------------------------------------------------------');
+    p2.setSubpopulationSize(N2current);
+}
+
+/***/
+/** **Final output:** */
+s6 late() {	
+	 p1.outputVCFSample(10, F, "*", filePath=d_folder + "/" + d_simID + "_rep" + d_repID + "_introMut" + d_introMut + "_Nes" + d_Nes + ".chinese.vcf");
+	
+    p1.outputMSSample(100, F, "*", d_folder + "/" + d_simID + "_rep" + d_repID + "_introMut" + d_introMut + "_Nes" + d_Nes + ".chinese.ms", F);
+    //print all fixed mutations
+    sim.outputFixedMutations(d_folder + "/" + d_simID + "_rep" + d_repID + "_introMut" + d_introMut + "_Nes" + d_Nes + ".chinese.fixed", append=F);
+    m0muts = sim.mutationsOfType(m0);
+	 sim.outputMutations(m0muts, d_folder + "/" + d_simID + "_rep" + d_repID + "_introMut" + d_introMut + "_Nes" + d_Nes + ".chinese.beneficial", append=F); 
+}
